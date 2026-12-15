@@ -64,7 +64,7 @@ The service only uses public Swiggy pages and does not bypass authentication, ac
 
 ## Deploy with Docker (Render or Railway)
 
-Use a regular Docker web service if Vercel continues returning `Connection closed while reading from the driver`. The container runs the API as a long-lived web process and connects to Browserless remotely; it does not install a local browser.
+Use a Docker web service if Vercel returns `Connection closed while reading from the driver`. The Docker image installs Playwright's Linux system dependencies required to start its driver, then connects to Browserless remotely without installing a local browser. On Render, confirm the service runtime is **Docker**; a native Python runtime will ignore the Dockerfile.
 
 1. Push this project to a private GitHub repository. Do not commit `.env` files or real tokens.
 2. Create a Docker-based Web Service on Render or Railway and connect that repository. Set the project folder as the service root if the files are in a subfolder.
