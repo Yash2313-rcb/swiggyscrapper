@@ -508,63 +508,81 @@ async def search_swiggy_async(item, city, max_restaurants=50, match_regex=None):
             "Configure BROWSERLESS_WS_ENDPOINT in the server environment."
         )
 
-    async with async_playwright() as playwright:
-        if endpoint:
-            browser = await playwright.chromium.connect_over_cdp(
-                endpoint,
-                timeout=60000,
-            )
-            page = await browser.new_page(
-                locale="en-IN",
-                viewport={"width": 1365, "height": 900},
-            )
-        else:
-            headless = os.getenv("PLAYWRIGHT_HEADLESS", "true").strip().lower() not in {
-                "0",
-                "false",
-                "no",
-            }
-            launch_options = {"headless": headless}
-            channel = os.getenv(
-                "PLAYWRIGHT_CHANNEL",
-                "chrome" if sys.platform == "win32" else "",
-            )
-            if channel and channel.lower() != "chromium":
-                launch_options["channel"] = channel
-            browser = await playwright.chromium.launch(**launch_options)
-            context = await browser.new_context(
-                locale="en-IN",
-                viewport={"width": 1365, "height": 900},
-            )
-            page = await context.new_page()
-        try:
-            await page.goto(
-                search_page_url(item),
-                wait_until="domcontentloaded",
-                timeout=60000,
-            )
-            location = await select_city_async(page, city)
-            await page.goto(
-                search_page_url(item),
-                wait_until="domcontentloaded",
-                timeout=60000,
-            )
+    stage = "start Playwright driver"
+    try:
+        async with async_playwright() as playwright:
+            if endpoint:
+                stage = "connect to Browserless"
+                browser = await playwright.chromium.connect_over_cdp(
+                    endpoint,
+                    timeout=60000,
+                )
+                stage = "create Browserless page"
+                page = await browser.new_page(
+                    locale="en-IN",
+                    viewport={"width": 1365, "height": 900},
+                )
+            else:
+                headless = os.getenv("PLAYWRIGHT_HEADLESS", "true").strip().lower() not in {
+                    "0",
+                    "false",
+                    "no",
+                }
+                launch_options = {"headless": headless}
+                channel = os.getenv(
+                    "PLAYWRIGHT_CHANNEL",
+                    "chrome" if sys.platform == "win32" else "",
+                )
+                if channel and channel.lower() != "chromium":
+                    launch_options["channel"] = channel
+                browser = await playwright.chromium.launch(**launch_options)
+                context = await browser.new_context(
+                    locale="en-IN",
+                    viewport={"width": 1365, "height": 900},
+                )
+                page = await context.new_page()
+            try:
+                stage = "open Swiggy search page"
+                await page.goto(
+                    search_page_url(item),
+                    wait_until="domcontentloaded",
+                    timeout=60000,
+                )
+                stage = "select Swiggy city"
+                location = await select_city_async(page, city)
+                stage = "reload Swiggy search page"
+                await page.goto(
+                    search_page_url(item),
+                    wait_until="domcontentloaded",
+                    timeout=60000,
+                )
 
-            dishes_tab = page.get_by_test_id("search-tab-Dishes")
-            if await dishes_tab.get_attribute("aria-selected") != "true":
-                await dishes_tab.click(timeout=10000)
-            await wait_for_search_results_async(page)
+                stage = "select Dishes tab"
+                dishes_tab = page.get_by_test_id("search-tab-Dishes")
+                if await dishes_tab.get_attribute("aria-selected") != "true":
+                    await dishes_tab.click(timeout=10000)
+                stage = "wait for Swiggy dish results"
+                await wait_for_search_results_async(page)
 
-            hits = await collect_search_results_async(
-                page,
-                city,
-                location,
-                item,
-                pattern,
-                max_restaurants,
-            )
-        finally:
-            await browser.close()
+                stage = "extract Swiggy dish results"
+                hits = await collect_search_results_async(
+                    page,
+                    city,
+                    location,
+                    item,
+                    pattern,
+                    max_restaurants,
+                )
+            finally:
+                stage = "close Browserless browser"
+                await browser.close()
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(
+            f"Browser automation failed during {stage}: "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc
 
     return {
         "success": True,
