@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field, field_validator
 
-from swiggy_test import search_swiggy
+from swiggy_test import search_swiggy_async
 
 
 logger = logging.getLogger(__name__)
@@ -152,12 +152,12 @@ def health():
     tags=["Swiggy"],
     response_model=SwiggySearchResponse,
 )
-def swiggy_search(
+async def swiggy_search(
     request: SwiggySearchRequest,
     _authorized: None = Depends(require_api_key),
 ):
     try:
-        return search_swiggy(
+        return await search_swiggy_async(
             request.item,
             request.city,
             max_restaurants=request.max_restaurants,

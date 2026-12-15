@@ -7,6 +7,7 @@ import sys
 import urllib.parse
 from urllib.parse import urljoin
 
+from playwright.async_api import async_playwright
 from playwright.sync_api import sync_playwright
 
 
@@ -383,6 +384,187 @@ def search_swiggy(item, city, max_restaurants=50, match_regex=None):
             )
         finally:
             browser.close()
+
+    return {
+        "success": True,
+        "source": "Swiggy",
+        "city": city,
+        "item": item,
+        "location": location,
+        "max_restaurants": max_restaurants,
+        "total_restaurants": len({hit["swiggy_url"] for hit in hits}),
+        "total_dishes": len(hits),
+        "data": hits,
+    }
+
+
+async def select_city_async(page, city):
+    await page.locator("header [role='button']").first.click(timeout=10000)
+    location_input = page.get_by_placeholder("Search for area, street name..")
+    await location_input.wait_for(state="visible", timeout=10000)
+    await location_input.fill(city)
+    await page.wait_for_timeout(1200)
+
+    suggestions = await page.evaluate(
+        """() => Array.from(document.querySelectorAll('div'))
+            .filter(el => el.children.length === 2 &&
+                Array.from(el.children).every(child =>
+                    child.tagName === 'DIV' && child.children.length === 0))
+            .map(el => ({
+                name: el.children[0].innerText.trim(),
+                address: el.children[1].innerText.trim()
+            }))
+            .filter(item => item.name && item.address)"""
+    )
+    city_name = city.split(",")[0].strip()
+    city_pattern = re.compile(rf"(?<!\w){re.escape(city_name)}(?!\w)", re.IGNORECASE)
+    matches = []
+    for suggestion in suggestions:
+        name, address = suggestion["name"], suggestion["address"]
+        name_matches = bool(city_pattern.search(name))
+        address_matches = bool(city_pattern.search(address))
+        if not name_matches and not address_matches:
+            continue
+        score = 3 if normalize_name(name) == normalize_name(city_name) else 2 if (
+            name_matches and address_matches
+        ) else 1
+        matches.append((score, suggestion))
+
+    if not matches:
+        raise RuntimeError(
+            f"Swiggy returned no location suggestion matching '{city}'. "
+            "Try a locality or a more specific city name."
+        )
+
+    matches.sort(key=lambda result: result[0], reverse=True)
+    selected = matches[0][1]
+    await page.get_by_text(selected["name"], exact=True).last.click(timeout=10000)
+    await page.wait_for_timeout(1500)
+    selected_location = " ".join(
+        (await page.locator("header [role='button']").first.inner_text()).split()
+    )
+    if not city_pattern.search(selected_location):
+        raise RuntimeError(
+            f"Swiggy did not confirm the requested location '{city}'. "
+            f"Selected location: {selected_location or 'unknown'}"
+        )
+    return selected_location
+
+
+async def wait_for_search_results_async(page):
+    await page.wait_for_function(
+        """() => {
+            const card = document.querySelector('[data-testid="search-pl-dish-group-card"]');
+            const noResults = /no results|no dishes|no restaurants/i.test(document.body.innerText);
+            if (!card) return noResults;
+            const link = card.querySelector('a[href*="-rest"]');
+            const dish = card.querySelector('[data-testid="normal-dish-item"]');
+            return noResults || Boolean(link && link.innerText.trim() &&
+                dish && dish.innerText.trim());
+        }""",
+        timeout=30000,
+    )
+
+
+async def collect_search_results_async(page, city, location, item, pattern, max_restaurants):
+    groups = await page.locator(
+        '[data-testid="search-pl-dish-group-card"]'
+    ).evaluate_all(
+        """(cards, limit) => cards.slice(0, limit).map(card => {
+            const link = card.querySelector('a[href*="-rest"]');
+            const text = el => el ? el.textContent.trim() : '';
+            return {
+                restaurant_text: text(link),
+                restaurant_url: link ? link.getAttribute('href') : '',
+                group_text: text(card),
+                dishes: Array.from(card.querySelectorAll(
+                    '[data-testid="normal-dish-item"]'
+                )).map(dish => ({
+                    description: text(dish.querySelector('p')),
+                    labels: Array.from(dish.querySelectorAll('[aria-hidden="true"]'))
+                        .map(label => label.textContent.trim())
+                }))
+            };
+        })""",
+        max_restaurants,
+    )
+    return parse_search_groups(groups, city, location, item, pattern)
+
+
+async def search_swiggy_async(item, city, max_restaurants=50, match_regex=None):
+    item = item.strip()
+    city = city.strip()
+    if not item:
+        raise ValueError("Food item cannot be blank")
+    if not city:
+        raise ValueError("City cannot be blank")
+    if not 1 <= max_restaurants <= 50:
+        raise ValueError("max_restaurants must be between 1 and 50")
+
+    pattern = matching_pattern(item, match_regex)
+    endpoint = browser_endpoint()
+    if not endpoint and os.getenv("VERCEL"):
+        raise RuntimeError(
+            "Configure BROWSERLESS_WS_ENDPOINT in the server environment."
+        )
+
+    async with async_playwright() as playwright:
+        if endpoint:
+            browser = await playwright.chromium.connect_over_cdp(
+                endpoint,
+                timeout=60000,
+            )
+            page = await browser.new_page(
+                locale="en-IN",
+                viewport={"width": 1365, "height": 900},
+            )
+        else:
+            headless = os.getenv("PLAYWRIGHT_HEADLESS", "true").strip().lower() not in {
+                "0",
+                "false",
+                "no",
+            }
+            launch_options = {"headless": headless}
+            channel = os.getenv(
+                "PLAYWRIGHT_CHANNEL",
+                "chrome" if sys.platform == "win32" else "",
+            )
+            if channel and channel.lower() != "chromium":
+                launch_options["channel"] = channel
+            browser = await playwright.chromium.launch(**launch_options)
+            context = await browser.new_context(
+                locale="en-IN",
+                viewport={"width": 1365, "height": 900},
+            )
+            page = await context.new_page()
+        try:
+            await page.goto(
+                search_page_url(item),
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+            location = await select_city_async(page, city)
+            await page.goto(
+                search_page_url(item),
+                wait_until="domcontentloaded",
+                timeout=60000,
+            )
+
+            dishes_tab = page.get_by_test_id("search-tab-Dishes")
+            if await dishes_tab.get_attribute("aria-selected") != "true":
+                await dishes_tab.click(timeout=10000)
+            await wait_for_search_results_async(page)
+
+            hits = await collect_search_results_async(
+                page,
+                city,
+                location,
+                item,
+                pattern,
+                max_restaurants,
+            )
+        finally:
+            await browser.close()
 
     return {
         "success": True,
