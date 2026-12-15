@@ -1,0 +1,6 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+swiggy_*_suppliers.csv
+swiggy_*_suppliers.json

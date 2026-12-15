@@ -1,0 +1,4 @@
+fastapi>=0.115,<1
+pydantic>=2.8,<3
+playwright>=1.56,<2
+uvicorn>=0.30,<1
