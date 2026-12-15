@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from swiggy_test import search_swiggy_async
 
@@ -23,7 +23,7 @@ app = FastAPI(
         "Search publicly accessible Swiggy dish results by city and food item. "
         "Requires a server-side API key and a configured browser."
     ),
-    version="1.0.1",
+    version="1.0.2",
 )
 
 origins = [
@@ -41,10 +41,26 @@ app.add_middleware(
 
 
 class SwiggySearchRequest(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "city": "Ahmedabad",
+                    "item": "Pizza",
+                    "max_restaurants": 3,
+                }
+            ]
+        }
+    )
+
     city: str = Field(min_length=2, max_length=80, examples=["Ahmedabad"])
     item: str = Field(min_length=1, max_length=80, examples=["Pizza"])
     max_restaurants: int = Field(default=50, ge=1, le=50)
-    match_regex: Optional[str] = Field(default=None, max_length=100)
+    match_regex: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description="Optional regex that replaces normal item matching. Omit it for a normal search.",
+    )
 
     @field_validator("city", "item")
     @classmethod
@@ -134,7 +150,7 @@ def safe_exception_detail(exc: Exception) -> str:
 def root():
     return {
         "service": "Swiggy Restaurant Search API",
-        "version": "1.0.1",
+        "version": "1.0.2",
         "status": "online",
         "documentation": "/docs",
         "health": "/health",
