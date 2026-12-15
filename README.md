@@ -18,7 +18,7 @@ Request body:
 }
 ```
 
-Send the server API key in the `X-API-Key` header. `max_restaurants` is optional and accepts 1–50 (default 50). Omit `match_regex` for a normal item search; if provided, the regex replaces normal matching against `item`.
+Send the server API key in the `X-API-Key` header. `max_restaurants` is optional and accepts 1–50 (default 50). Omit `match_regex` for normal matching against contiguous dish-name words; if provided, the regex replaces that matching. For a more precise delivery area, pass a city and locality separated by a comma (for example, `"Bhuj, Sanskar Nagar"`); both must be confirmed by Swiggy's location picker.
 
 The JSON response contains `success`, `city`, `item`, selected Swiggy `location`, restaurant and dish counts, and a `data` array. Each result includes restaurant and dish names, prices, ratings where available, delivery time, category, and the Swiggy restaurant URL.
 

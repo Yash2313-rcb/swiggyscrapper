@@ -7,6 +7,7 @@ import sys
 import urllib.parse
 from urllib.parse import urljoin
 
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from playwright.async_api import async_playwright
 from playwright.sync_api import sync_playwright
 
@@ -85,7 +86,12 @@ def matching_pattern(item, custom_pattern=None):
 def item_matches(name, item, pattern):
     if pattern:
         return bool(pattern.search(name))
-    return normalize_name(item) in normalize_name(name)
+    query_words = re.findall(r"[^\W_]+", item.casefold())
+    name_words = re.findall(r"[^\W_]+", name.casefold())
+    return bool(query_words) and any(
+        name_words[index : index + len(query_words)] == query_words
+        for index in range(len(name_words) - len(query_words) + 1)
+    )
 
 
 def city_slug(city):
@@ -403,7 +409,19 @@ async def select_city_async(page, city):
     location_input = page.get_by_placeholder("Search for area, street name..")
     await location_input.wait_for(state="visible", timeout=10000)
     await location_input.fill(city)
-    await page.wait_for_timeout(1200)
+    city_parts = [part.strip() for part in city.split(",") if part.strip()]
+    city_name = city_parts[0]
+    locality_terms = city_parts[1:]
+    await page.wait_for_function(
+        """city => Array.from(document.querySelectorAll('div')).some(el =>
+            el.children.length === 2 &&
+            Array.from(el.children).every(child =>
+                child.tagName === 'DIV' && child.children.length === 0) &&
+            (el.children[0].innerText.toLowerCase().includes(city.toLowerCase()) ||
+             el.children[1].innerText.toLowerCase().includes(city.toLowerCase())))""",
+        arg=city_name,
+        timeout=10000,
+    )
 
     suggestions = await page.evaluate(
         """() => Array.from(document.querySelectorAll('div'))
@@ -416,14 +434,20 @@ async def select_city_async(page, city):
             }))
             .filter(item => item.name && item.address)"""
     )
-    city_name = city.split(",")[0].strip()
     city_pattern = re.compile(rf"(?<!\w){re.escape(city_name)}(?!\w)", re.IGNORECASE)
+    locality_patterns = [
+        re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
+        for term in locality_terms
+    ]
     matches = []
     for suggestion in suggestions:
         name, address = suggestion["name"], suggestion["address"]
         name_matches = bool(city_pattern.search(name))
         address_matches = bool(city_pattern.search(address))
         if not name_matches and not address_matches:
+            continue
+        combined_location = f"{name} {address}"
+        if any(not pattern.search(combined_location) for pattern in locality_patterns):
             continue
         score = 3 if normalize_name(name) == normalize_name(city_name) else 2 if (
             name_matches and address_matches
@@ -433,17 +457,30 @@ async def select_city_async(page, city):
     if not matches:
         raise RuntimeError(
             f"Swiggy returned no location suggestion matching '{city}'. "
-            "Try a locality or a more specific city name."
+            "Try a nearby locality that Swiggy lists."
         )
 
     matches.sort(key=lambda result: result[0], reverse=True)
     selected = matches[0][1]
     await page.get_by_text(selected["name"], exact=True).last.click(timeout=10000)
-    await page.wait_for_timeout(1500)
+    try:
+        await page.wait_for_function(
+            """city => {
+                const button = document.querySelector("header [role='button']");
+                return Boolean(button &&
+                    button.innerText.toLowerCase().includes(city.toLowerCase()));
+            }""",
+            arg=city_name,
+            timeout=10000,
+        )
+    except PlaywrightTimeoutError:
+        pass
     selected_location = " ".join(
         (await page.locator("header [role='button']").first.inner_text()).split()
     )
-    if not city_pattern.search(selected_location):
+    if not city_pattern.search(selected_location) or any(
+        not pattern.search(selected_location) for pattern in locality_patterns
+    ):
         raise RuntimeError(
             f"Swiggy did not confirm the requested location '{city}'. "
             f"Selected location: {selected_location or 'unknown'}"
@@ -459,8 +496,8 @@ async def wait_for_search_results_async(page):
             if (!card) return noResults;
             const link = card.querySelector('a[href*="-rest"]');
             const dish = card.querySelector('[data-testid="normal-dish-item"]');
-            return noResults || Boolean(link && link.innerText.trim() &&
-                dish && dish.innerText.trim());
+            return noResults || Boolean(link && link.textContent.trim() &&
+                dish && dish.textContent.trim());
         }""",
         timeout=30000,
     )

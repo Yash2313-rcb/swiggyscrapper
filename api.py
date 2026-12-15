@@ -23,7 +23,7 @@ app = FastAPI(
         "Search publicly accessible Swiggy dish results by city and food item. "
         "Requires a server-side API key and a configured browser."
     ),
-    version="1.0.2",
+    version="1.0.3",
 )
 
 origins = [
@@ -150,7 +150,7 @@ def safe_exception_detail(exc: Exception) -> str:
 def root():
     return {
         "service": "Swiggy Restaurant Search API",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "status": "online",
         "documentation": "/docs",
         "health": "/health",
